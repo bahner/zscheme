@@ -22,11 +22,25 @@
             title
             entries))))
 
-(define (event-things-lines title things empty-text)
+; The whole-room view prefixes each section with one newline, so a section that
+; renders to nothing leaves no decorative blank line behind.
+(define (event-block text)
+  (if (equal? text "") "" (string-append "\n" text)))
+
+; Each section builder owns its heading, so the whole-room and single-section
+; views cannot drift apart.
+(define (event-occupants-lines occupants)
+  (event-list-lines "Occupants:" occupants event-name))
+
+(define (event-triggers-lines triggers)
+  (event-list-lines "Triggers:" triggers event-name))
+
+; A room with nothing in it still says so; `look` and `things?` share this.
+(define (event-things-lines things)
   (let ((entries (event-list-values things)))
     (if (null? entries)
-      (string-append title empty-text)
-      (event-list-lines (string-append title "Things:") entries event-name))))
+      "This space appears to be empty."
+      (event-list-lines "Things:" entries event-name))))
 
 (define (event-exit-name exit)
   (if (map? exit)
@@ -38,7 +52,7 @@
     (event-name (cadr entry))
     (event-name entry)))
 
-(define (event-exit-lines title exits)
+(define (event-exit-lines exits)
   (let ((entries (cond ((map? exits) (map-keys exits))
                        ((list? exits) exits)
                        (else '()))))
@@ -46,7 +60,7 @@
       ""
       (fold (lambda (exit text)
               (string-append text "\n" (event-exit-name exit)))
-            title
+            "Exits:"
             entries))))
 
 (define (event-look room)
@@ -62,22 +76,22 @@
       (string-append
         name
         (if (string? description) (string-append "\n" description) "")
-        (event-list-lines "\nOccupants:" occupants event-name)
-        (event-things-lines "\n" things "The room appears to be empty.")
-        (event-exit-lines "\nExits:" exits)
-        (event-list-lines "\nTriggers:" triggers event-name)))))
+        (event-block (event-occupants-lines occupants))
+        (event-block (event-things-lines things))
+        (event-block (event-exit-lines exits))
+        (event-block (event-triggers-lines triggers))))))
 
 (define (event-exits exits)
-  (display (string-append "Exits:" (event-exit-lines "" exits))))
+  (display (event-exit-lines exits)))
 
 (define (event-who occupants)
-  (display (string-append "Here:" (event-list-lines "" occupants event-who-name))))
+  (display (event-list-lines "Here:" occupants event-who-name)))
 
 (define (event-occupants occupants)
-  (display (string-append "Occupants:" (event-list-lines "" occupants event-name))))
+  (display (event-occupants-lines occupants)))
 
 (define (event-things things)
-  (display (event-things-lines "" things "The room appears to be empty.")))
+  (display (event-things-lines things)))
 
 ; inv renders the two inventory facts separately so it is never ambiguous
 ; which actor is held and which is the equipped container.

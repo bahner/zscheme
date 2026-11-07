@@ -160,7 +160,7 @@ fn production_events_render_humans_and_agents_as_occupants() {
     let (_, ctx) = eval(&source).unwrap();
     assert_eq!(
         ctx.output.borrow().as_str(),
-        "Atrium\nQuiet.\nOccupants:\nAlice\nAttila\nThe room appears to be empty.\nExits:\nmirror"
+        "Atrium\nQuiet.\nOccupants:\nAlice\nAttila\nThis space appears to be empty.\nExits:\nmirror"
     );
 }
 
@@ -191,7 +191,7 @@ fn production_event_look_renders_every_published_trigger() {
     let (_, ctx) = eval(&source).unwrap();
     assert_eq!(
         ctx.output.borrow().as_str(),
-        "Atrium\nQuiet.\nThe room appears to be empty.\nTriggers:\nstaircase-trigger\nhidden-trigger"
+        "Atrium\nQuiet.\nThis space appears to be empty.\nTriggers:\nstaircase-trigger\nhidden-trigger"
     );
 }
 
