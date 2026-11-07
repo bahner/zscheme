@@ -95,8 +95,65 @@
             "")
         "\n"))))
 
+;; ── Current-room attribution and stale-room repair ──────────────────────────
+; A room broadcasts only to the children it currently holds. A client can keep
+; a child record in a room it has left (a direct `.enter` elsewhere, a room
+; restored from persisted state), and that room keeps narrating to it. Those
+; are another place's events: drop them, and ask that room to forget us so its
+; backlog stops. The room remains authoritative for its own children.
+;
+; `:narrate` is deliberately exempt. It carries no ctx, and an entry's
+; "You arrive." is sent directly by the destination before the entry reply has
+; settled `.my.ctx.room`; treating it as foreign would make us leave the room
+; we are entering.
+(define stale-left-rooms (make-map))
+(define stale-left-for #f)
+
+(define (current-room)
+  (guard (e (#t #f)) (room)))
+
+(define (event-origin ctx)
+  (and (map? ctx) (map-ref ctx "parent" #f)))
+
+(define (room-address? value)
+  (and (string? value)
+       (starts-with-did? value)
+       (string-contains value "#")))
+
+(define (event-from-here? ctx)
+  (let ((here (current-room))
+        (origin (event-origin ctx)))
+    (or (not (room-address? here))
+        (not (room-address? origin))
+        (equal? origin here))))
+
+; `:leave` is idempotent and the room stops broadcasting once it lands, so one
+; send per room is enough. Reset the set when we move, so re-entering a room
+; later does not suppress a fresh repair.
+(define (leave-stale-room! ctx)
+  (let ((here (current-room))
+        (origin (event-origin ctx)))
+    (unless (equal? here stale-left-for)
+      (set! stale-left-for here)
+      (set! stale-left-rooms (make-map)))
+    (when (and (room-address? here)
+               (room-address? origin)
+               (not (equal? origin here))
+               (not (map-ref stale-left-rooms origin #f)))
+      (set! stale-left-rooms (map-set stale-left-rooms origin #t))
+      (guard (e (#t #f)) (actor-call origin "leave")))))
+
+(define (snapshot-from-here? snapshot)
+  (let* ((here (current-room))
+         (actor (and (map? snapshot) (map-ref snapshot "actor" #f))))
+    (or (not (room-address? here))
+        (not (room-address? actor))
+        (equal? actor here))))
+
 (define (room-child-upsert! ctx)
-  (when (and (map? last-room) (map? ctx))
+  (when (and (map? last-room)
+             (snapshot-from-here? last-room)
+             (map? ctx))
     (let ((actor (entry-actor ctx)))
       (when actor
         (set! last-room
@@ -104,7 +161,9 @@
             (map-set (map-ref last-room "children" (make-map)) actor ctx)))))))
 
 (define (room-child-remove! ctx)
-  (when (and (map? last-room) (map? ctx))
+  (when (and (map? last-room)
+             (snapshot-from-here? last-room)
+             (map? ctx))
     (let ((actor (entry-actor ctx)))
       (when actor
         (set! last-room
@@ -135,10 +194,22 @@
 ; end), where per-child events would be noise.
 (define (event-child ctx)
   (when (map? ctx)
-    (let ((parent-ctx (map-ref ctx "parent-ctx" #f)))
-      (when (and (map? parent-ctx)
-                 (map? (map-ref parent-ctx "children" #f)))
-        (remember-room! parent-ctx)))))
+    (let* ((here (current-room))
+           (parent-ctx (map-ref ctx "parent-ctx" #f))
+           (actor (and (map? parent-ctx) (map-ref parent-ctx "actor" #f))))
+      (cond
+        ((and (map? parent-ctx)
+              (equal? (map-ref parent-ctx "kind" #f) "room")
+              (room-address? here)
+              (room-address? actor)
+              (not (equal? actor here)))
+         ; A stale room's whole-ctx broadcast must not replace our snapshot,
+         ; and it is the moment to stop that room narrating at us.
+         (leave-stale-room! ctx))
+        ((and (map? parent-ctx)
+              (map? (map-ref parent-ctx "children" #f)))
+         (remember-room! parent-ctx))
+        (else #f)))))
 
 (define (event-say ctx text)
   (display (string-append (event-name ctx) ": " text)))
@@ -282,5 +353,16 @@
   (if (equal? event ":event")
       (let ((name (if (pair? args) (car args) #f))
             (rest (if (pair? args) (cdr args) '())))
-        (dispatch-event room-event-handlers name rest))
+        (cond
+          ; Ambient narration cannot be attributed reliably; it always plays
+          ; and never drives a leave.
+          ((equal? name ":narrate")
+           (dispatch-event room-event-handlers name rest))
+          ((event-from-here? (if (pair? rest) (car rest) #f))
+           (dispatch-event room-event-handlers name rest))
+          (else
+           ; Another room still holds a child record for us: ask it to forget
+           ; us and drop its story.
+           (leave-stale-room! (if (pair? rest) (car rest) #f))
+           ())))
       (dispatch-event event-handlers event args)))

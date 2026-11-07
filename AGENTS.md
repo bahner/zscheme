@@ -95,6 +95,16 @@ arguments have the shape a well-behaved actor would send. Treat every event
 payload as untrusted remote input — check `(map? ctx)` before `map-ref`, and
 keep dispatch guarded so one malformed message cannot break the event loop.
 
+Room broadcasts are attributable: a child ctx names its room in `parent`. A
+client SHOULD drop, and must not cache, an event whose ctx names a room other
+than `.my.ctx.room`, and SHOULD send that stale room an argument-free `:leave`
+so its backlog stops. This is the courtesy departure the profile recommends;
+the room remains authoritative for its own `children`. `:narrate` is exempt
+because it carries no ctx and a room's direct "You arrive." can precede the
+entry reply that settles `.my.ctx.room`. The client also sends `:leave` to the
+previous room when it enters a different one. Do not remove either path while
+the profile's house handoff is unimplemented.
+
 `:roll-call-child` is answered like any other node: re-announce to our own
 cached parent with the ordinary `:parent <ctx>`. The pinger's identity is
 irrelevant, and answering must have no parenting side effects. Roll-call is

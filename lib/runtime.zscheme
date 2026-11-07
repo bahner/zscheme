@@ -55,15 +55,25 @@
 (define (entry-actor entry)
   (map-ref entry "actor" (map-ref entry "did" #f)))
 
+(define (non-empty-text? value)
+  (and (string? value) (not (equal? value ""))))
+
 ;; Presentation code prefers a chosen nick, then a stable name, then an
 ;; identifier. Keeping this fallback in runtime gives every client the same
-;; interpretation of a small ctx map.
+;; interpretation of a small ctx map. An empty attribute is absent, not a
+;; name: otherwise a child that publishes `nick: ""` renders as no name at
+;; all ("arrives.") instead of falling back to its name or DID.
 (define (event-name ctx)
   (if (map? ctx)
-      (map-ref ctx "nick"
-        (map-ref ctx "name"
-          (map-ref ctx "did"
-            (map-ref ctx "actor" "(unknown)"))))
+      (let ((nick (map-ref ctx "nick" #f))
+            (name (map-ref ctx "name" #f))
+            (did (map-ref ctx "did" #f))
+            (actor (map-ref ctx "actor" #f)))
+        (cond ((non-empty-text? nick) nick)
+              ((non-empty-text? name) name)
+              ((non-empty-text? did) did)
+              ((non-empty-text? actor) actor)
+              (else "(unknown)")))
       "(unknown)"))
 
 (define (event-list-values values)

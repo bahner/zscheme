@@ -303,6 +303,119 @@ fn production_child_ctx_events_update_one_key_and_child_acks_replace_snapshot() 
 }
 
 #[test]
+fn production_room_events_from_another_room_are_ignored_and_left() {
+    let source = ["stdlib", "runtime", "avatar", "events"]
+        .into_iter()
+        .map(|name| fs::read_to_string(format!("lib/{name}.zscheme")).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+                {source}
+
+                (#.my.ctx.room: "did:ma:world#room")
+                (define calls ())
+                (define (actor-call actor method . args)
+                    (set! calls (append calls (list (list actor method args))))
+                    (list ":ok"))
+                (remember-room!
+                    (make-map "actor" "did:ma:world#room" "kind" "room"
+                              "name" "Room" "children" (make-map)))
+                (define here
+                    (make-map "actor" "did:ma:world#duckie" "kind" "agent"
+                              "parent" "did:ma:world#room" "name" "Duckie"))
+                (define elsewhere
+                    (make-map "actor" "did:ma:world#ghost" "kind" "agent"
+                              "parent" "did:ma:world#other" "name" "Ghost"))
+
+                ; Another room's broadcasts are neither displayed nor cached, and
+                ; that room is told once to forget us.
+                (on-event ":event" (list ":arrive" elsewhere))
+                (on-event ":event" (list ":say" elsewhere "boo"))
+                (assert (equal? calls
+                    (list (list "did:ma:world#other" "leave" ()))))
+                (assert (= (length (room-child-pool last-room)) 0))
+
+                ; The room we are actually in still narrates and caches normally.
+                (on-event ":event" (list ":arrive" here))
+                (assert (= (length (room-child-pool last-room)) 1))
+                (on-event ":event" (list ":say" here "quack"))
+                "foreign-room-events-ignored"
+        "#
+    );
+
+    let (value, ctx) = eval(&source).unwrap();
+    assert_eq!(value.display(), "foreign-room-events-ignored");
+    assert_eq!(ctx.output.borrow().as_str(), "Duckie arrives.Duckie: quack");
+}
+
+#[test]
+fn production_stale_room_child_broadcast_is_not_adopted() {
+    let source = ["stdlib", "runtime", "avatar", "events"]
+        .into_iter()
+        .map(|name| fs::read_to_string(format!("lib/{name}.zscheme")).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+                {source}
+
+                (#.my.ctx.room: "did:ma:world#room")
+                (define calls ())
+                (define (actor-call actor method . args)
+                    (set! calls (append calls (list (list actor method args))))
+                    (list ":ok"))
+                (remember-room!
+                    (make-map "actor" "did:ma:world#room" "kind" "room"
+                              "name" "Room" "children" (make-map)))
+
+                ; A stale room's whole-ctx :child ack must not replace the
+                ; snapshot for the room we are in, and the stale room is left.
+                (on-event ":child"
+                          (list (make-map "actor" "did:ma:me"
+                                          "parent" "did:ma:world#oldroom"
+                                          "parent-ctx"
+                                          (make-map "actor" "did:ma:world#oldroom"
+                                                    "kind" "room"
+                                                    "name" "Old"
+                                                    "children" (make-map)))))
+                (assert (equal? (map-ref last-room "name" "") "Room"))
+                (assert (equal? calls
+                    (list (list "did:ma:world#oldroom" "leave" ()))))
+                "stale-child-ok"
+        "#
+    );
+
+    let (value, _) = eval(&source).unwrap();
+    assert_eq!(value.display(), "stale-child-ok");
+}
+
+#[test]
+fn production_event_name_skips_empty_attributes() {
+    let source = ["stdlib", "runtime", "avatar", "events"]
+        .into_iter()
+        .map(|name| fs::read_to_string(format!("lib/{name}.zscheme")).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+                {source}
+
+                (assert (equal? (event-name (make-map "nick" "" "name" "Duckie"))
+                                "Duckie"))
+                (assert (equal? (event-name (make-map "nick" "" "name" ""
+                                                       "actor" "did:ma:world#duckie"))
+                                "did:ma:world#duckie"))
+                (assert (equal? (event-name (make-map)) "(unknown)"))
+                "event-name-ok"
+        "#
+    );
+
+    let (value, _) = eval(&source).unwrap();
+    assert_eq!(value.display(), "event-name-ok");
+}
+
+#[test]
 fn production_speech_events_take_a_context_and_text() {
     let source = ["stdlib", "runtime", "avatar", "events"]
         .into_iter()
