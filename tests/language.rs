@@ -2144,9 +2144,11 @@ fn production_avatar_go_mints_a_fresh_random_traverse_id() {
                 (define (last-move-ctx)
                     (car (caddr (car calls))))
 
-                ; Each walk asks the host CSPRNG for a new 8-byte traverse id.
+                ; Each new walk asks the host CSPRNG for a new 8-byte traverse id.
                 (go "hull")
                 (assert (equal? (map-ref (last-move-ctx) "traverseId") "1"))
+                ; Finish/abandon the first intent: a second go is then a new walk.
+                (set! live-traversal #f)
                 (set! calls ())
                 (go "hull")
                 (assert (equal? (map-ref (last-move-ctx) "traverseId") "2"))
@@ -2157,6 +2159,161 @@ fn production_avatar_go_mints_a_fresh_random_traverse_id() {
     let (value, ctx) = eval(&source).unwrap();
     assert_eq!(value.display(), "traverse-id-random-ok");
     assert_eq!(ctx.random_requests.borrow().as_slice(), &[8, 8]);
+}
+
+#[test]
+fn production_avatar_repeated_go_reuses_the_live_traverse_id() {
+    let source = ["stdlib", "runtime", "avatar", "events"]
+        .into_iter()
+        .map(|name| fs::read_to_string(format!("lib/{name}.zscheme")).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+                {source}
+
+                (#.my.identity.did: "did:ma:me")
+                (#.my.ctx.room: "did:ma:world#room")
+                (set! last-room
+                    (make-map "actor" "did:ma:world#room" "name" "Room"
+                              "children" (make-map)
+                              "exits" (make-map
+                                        "hull" "did:ma:world#exit-hull"
+                                        "gate" "did:ma:world#exit-gate")))
+
+                (define calls ())
+                (define (actor-call actor method . args)
+                    (set! calls (append calls (list (list actor method args))))
+                    ())
+                (define (last-move-ctx)
+                    (car (caddr (car (reverse calls)))))
+
+                (go "hull")
+                (go "hull")
+                (assert (= (length calls) 2))
+                (assert (equal? (map-ref (last-move-ctx) "traverseId") "1"))
+
+                ; A different direction is a different intent and is refused
+                ; while the first one is still live.
+                (assert (string? (guard (e (#t e)) (go "gate"))))
+                "reuse-live-id"
+        "#
+    );
+
+    let (value, _) = eval(&source).unwrap();
+    assert_eq!(value.display(), "reuse-live-id");
+}
+
+#[test]
+fn production_avatar_go_ignores_a_foreign_move_answer() {
+    let source = ["stdlib", "runtime", "avatar", "events"]
+        .into_iter()
+        .map(|name| fs::read_to_string(format!("lib/{name}.zscheme")).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+                {source}
+
+                (#.my.identity.did: "did:ma:me")
+                (#.my.ctx.room: "did:ma:world#room")
+                (#.my.ctx.nick: "tester")
+                (set! last-room
+                    (make-map "actor" "did:ma:world#room" "name" "Room"
+                              "children" (make-map)
+                              "exits" (make-map "hull" "did:ma:world#exit-hull")))
+
+                (define calls ())
+                (define (actor-call actor method . args)
+                    (set! calls (append calls (list (list actor method args))))
+                    (cond ((equal? method "move") ())
+                          ((equal? method "enter")
+                           (make-map "parent" "did:ma:world#elsewhere"
+                                     "nick" "tester"))
+                          ((equal? method "look") last-room)
+                          (else ())))
+
+                (go "hull")
+                (assert (= (length calls) 1))
+
+                ; An answer for a traverse id we never minted is noise.
+                (on-event ":move"
+                          (list (make-map "traverseId" "999"
+                                          "exit" "did:ma:world#elsewhere"
+                                          "key" "foreign")))
+                (assert (= (length calls) 1))
+                (assert (equal? (#.my.ctx.room) "did:ma:world#room"))
+
+                ; The live id completes the walk and nothing else can.
+                (on-event ":move"
+                          (list (make-map "traverseId" "1"
+                                          "exit" "did:ma:world#elsewhere"
+                                          "key" "ticket-1")))
+                (assert (equal? (#.my.ctx.room) "did:ma:world#elsewhere"))
+                (assert (equal? (car (cadr calls)) "did:ma:world#elsewhere"))
+                "foreign-move-ignored"
+        "#
+    );
+
+    let (value, _) = eval(&source).unwrap();
+    assert_eq!(value.display(), "foreign-move-ignored");
+}
+
+#[test]
+fn production_avatar_entry_destination_child_is_not_left() {
+    let source = ["stdlib", "runtime", "avatar", "events"]
+        .into_iter()
+        .map(|name| fs::read_to_string(format!("lib/{name}.zscheme")).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+                {source}
+
+                (#.my.ctx.room: "did:ma:world#room")
+                (set! last-room
+                    (make-map "actor" "did:ma:world#room" "name" "Room"
+                              "children" (make-map)))
+                (define calls ())
+                (define (actor-call actor method . args)
+                    (set! calls (append calls (list (list actor method args))))
+                    (list ":ok"))
+
+                ; The destination may broadcast :child before the entry reply.
+                (set! live-traversal
+                      (make-map "traverseId" "1"
+                                "source" "did:ma:world#room"
+                                "direction" "hull"
+                                "phase" "entering"
+                                "destination" "did:ma:world#elsewhere"))
+                (on-event ":child"
+                          (list (make-map "actor" "did:ma:me"
+                                          "parent" "did:ma:world#elsewhere"
+                                          "parent-ctx"
+                                          (make-map "actor" "did:ma:world#elsewhere"
+                                                    "kind" "room"
+                                                    "name" "Elsewhere"
+                                                    "children" (make-map)))))
+                (assert (not (member? (list "did:ma:world#elsewhere" "leave" ()) calls)))
+                (assert (equal? (map-ref last-room "name" "") "Elsewhere"))
+
+                ; Once the entry is no longer live, an unrelated room is stale.
+                (set! live-traversal #f)
+                (on-event ":child"
+                          (list (make-map "actor" "did:ma:me"
+                                          "parent" "did:ma:world#other"
+                                          "parent-ctx"
+                                          (make-map "actor" "did:ma:world#other"
+                                                    "kind" "room"
+                                                    "name" "Other"
+                                                    "children" (make-map)))))
+                (assert (member? (list "did:ma:world#other" "leave" ()) calls))
+                "pending-child-kept"
+        "#
+    );
+
+    let (value, _) = eval(&source).unwrap();
+    assert_eq!(value.display(), "pending-child-kept");
 }
 
 #[test]

@@ -216,9 +216,12 @@
               (equal? (map-ref parent-ctx "kind" #f) "room")
               (room-address? here)
               (room-address? actor)
-              (not (equal? actor here)))
+              (not (equal? actor here))
+              (not (pending-entry-room? actor)))
          ; A stale room's whole-ctx broadcast must not replace our snapshot,
-         ; and it is the moment to stop that room narrating at us.
+         ; and it is the moment to stop that room narrating at us. The room we
+         ; are currently entering is not stale: its :child may legitimately
+         ; arrive before the entry reply settles .my.ctx.room.
          (leave-stale-room! ctx))
         ((and (map? parent-ctx)
               (map? (map-ref parent-ctx "children" #f)))
@@ -312,16 +315,26 @@
 (define (event-move ctx)
   ;; The passage answers a walk here: `deny` leaves us where we are, otherwise
   ;; `exit` names the destination and `key` is what we present at `:enter`.
+  ;; Only the one live intent may act; a foreign or duplicate answer is noise.
   (if (map? ctx)
     (let ((tid (map-ref ctx "traverseId" #f))
           (deny (map-ref ctx "deny" #f))
           (dest (map-ref ctx "exit" #f))
           (key (map-ref ctx "key" #f)))
-      (cond ((not (string? tid)) ())
-            ((string? deny) (display deny) ())
-            ((and (string? dest) (starts-with-did? dest) (string? key))
-             (enter-with-key dest tid key))
-            (else ())))
+      (if (and (map? live-traversal)
+               (equal? tid (map-ref live-traversal "traverseId" #f))
+               (equal? (map-ref live-traversal "phase" #f) "waiting"))
+          (cond ((string? deny)
+                 (set! live-traversal #f)
+                 (display deny))
+                ((and (string? dest) (starts-with-did? dest) (string? key))
+                 (set! live-traversal
+                       (map-set (map-set (map-set live-traversal "phase" "entering")
+                                         "destination" dest)
+                                "key" key))
+                 (enter-with-key dest tid key))
+                (else ()))
+          ()))
     ()))
 
 (define (event-nogo ctx)

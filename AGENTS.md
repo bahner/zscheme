@@ -64,8 +64,13 @@ room; the room hands it to the passage, the passage
 routes it and relays the destination's answer back, and the room removes the
 traveller and forwards the move ctx. The answer arrives as a `:move` event
 carrying either `deny` or the established `exit` room plus `key`; `event-move`
-then sends `:enter { did, traverseId, name, nick, key }` to that room. A locked
-passage answers `deny`; it is opened by presenting its lock secret with
+then sends `:enter { did, traverseId, name, nick, key }` to that room. The human
+avatar holds exactly one live traversal and ignores any answer whose
+`traverseId` does not match it. Repeating the same `go` in the same direction
+while it is waiting reuses the same id instead of starting a second movement.
+The destination's `:child` may arrive before the entry reply settles
+`.my.ctx.room`; that room is the intended new parent, never a stale room to
+`:leave`. A locked passage answers `deny`; it is opened by presenting its lock secret with
 `unlock <direction> with <secret>` (which sends `:unlock` straight to the
 passage; a lock is global, never per-player). Narration uses the LambdaCore
 props (`leave_msg`, `oleave_msg`, `arrive_msg`, `oarrive_msg`, `nogo_msg`,

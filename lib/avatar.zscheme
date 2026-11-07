@@ -22,6 +22,20 @@
 ; searches without an extra round-trip.
 (define last-room #f)
 
+; The one movement this client has initiated and not yet completed. A walk is
+; correlated by its traverseId so a late or duplicated :move answer cannot
+; move us somewhere we did not ask to go. Only this client holds it; rooms and
+; passages are stateless routers.
+(define live-traversal #f)
+
+; The room a live movement is currently entering, if any. The destination's
+; :child broadcast can arrive before the entry reply settles .my.ctx.room; it
+; is the intended new parent, not a stale room.
+(define (pending-entry-room? actor)
+  (and (map? live-traversal)
+       (equal? (map-ref live-traversal "phase" #f) "entering")
+       (equal? (map-ref live-traversal "destination" #f) actor)))
+
 (define (remember-room! snapshot)
   (when (map? snapshot)
     (set! last-room snapshot))
@@ -414,10 +428,49 @@
 
 (define go-usage "usage: go <direction...>")
 
+; Send one walk. A timeout on the room's technical ack is not a failed walk:
+; the terminal answer is the later :move message, so keep the live intent and
+; let that message (or the next go) settle it. An actor refusal is terminal.
+(define (send-walk! tid direction)
+  (guard (e (#t
+             ; A lost technical ack does not mean the walk was rejected: the
+             ; terminal :move answer is still authoritative. Keep the intent
+             ; alive so the next `go` can retry it under the same id.
+             (if (equal? e "timeout")
+                 #f
+                 (begin (set! live-traversal #f) (error e)))))
+    (room-call "move" (make-map "traverseId" tid "direction" direction)))
+  nil)
+
 (define (go . words)
-  (room-call "move"
-             (make-map "traverseId" (new-traverse-id)
-                       "direction" (resolve-exit-name (direction-words words go-usage))))
+  (let ((direction (resolve-exit-name (direction-words words go-usage)))
+        (live (and (map? live-traversal) live-traversal)))
+    (cond
+      ((and live
+            (equal? (map-ref live "phase" #f) "waiting")
+            (equal? (map-ref live "direction" #f) direction))
+       ; The same intent again: resend it under the same id so a duplicate
+       ; `go` is an idempotent retry, not a second movement.
+       (send-walk! (map-ref live "traverseId") direction))
+      ((and live
+            (equal? (map-ref live "phase" #f) "entering")
+            (equal? (map-ref live "direction" #f) direction))
+       ; The terminal answer arrived but its entry reply was lost. Retry the
+       ; same self-entry; the destination's committed-presence rule makes it
+       ; idempotent.
+       (enter-with-key (map-ref live "destination")
+                       (map-ref live "traverseId")
+                       (map-ref live "key" #f)))
+      (live
+       (error "movement already in progress"))
+      (else
+       (let ((tid (new-traverse-id)))
+         (set! live-traversal
+               (make-map "traverseId" tid
+                         "source" (room)
+                         "direction" direction
+                         "phase" "waiting"))
+         (send-walk! tid direction)))))
   nil)
 
 ; Complete a routed move: present the key at the destination the passage
@@ -429,8 +482,18 @@
                        "key" key
                        "name" (local-string (lambda () (#.my.profile.name)) (#.my.identity.did))
                        "nick" (local-string (lambda () (#.my.ctx.nick)) (#.my.identity.did)))))
-    (let ((result (apply-entry-ctx! (actor-call target "enter" ctx))))
-      (if (map? result) (look) (display result))))
+    (let ((result (guard (e (#t
+                             (if (equal? e "timeout")
+                                 'timeout
+                                 (begin (set! live-traversal #f) (error e)))))
+                    (apply-entry-ctx! (actor-call target "enter" ctx)))))
+      (cond ((equal? result 'timeout) #f)
+            ((map? result)
+             (set! live-traversal #f)
+             (look))
+            (else
+             (set! live-traversal #f)
+             (display result)))))
   nil)
 (define dig-usage
   "usage: dig <direction> [to <name...>] [back <direction>] [with <code>]\n       dig <passage-did-url> <name...>")
