@@ -802,7 +802,8 @@ fn production_avatar_commands_accept_representative_arguments() {
 
 /// The avatar owns the human `dig` grammar: it forwards `to`/`back`/`with`
 /// unchanged to the room, and treats a passage DID-URL in the first slot as the
-/// local rename form rather than a new direction.
+/// local rename form rather than a new direction. The rename name is the whole
+/// remainder, so it needs no quoting even though it contains `with`.
 #[test]
 fn production_avatar_dig_forwards_back_and_rename_forms() {
     let source = ["stdlib", "runtime", "avatar", "events"]
@@ -822,6 +823,7 @@ fn production_avatar_dig_forwards_back_and_rename_forms() {
 
                 (dig "down" "to" "Top of a very large tree" "back" "up")
                 (dig "did:ma:world#passage-1" "up")
+                (dig "did:ma:world#passage-1" "column" "with" "winding" "steps")
 
                 (assert (equal? (list-ref calls 0)
                                 (list "did:ma:world#room" "dig"
@@ -829,6 +831,16 @@ fn production_avatar_dig_forwards_back_and_rename_forms() {
                 (assert (equal? (list-ref calls 1)
                                 (list "did:ma:world#room" "dig"
                                       (list "did:ma:world#passage-1" "up"))))
+                ;; A rename names this room's local exit cosmetically, so every
+                ;; remaining word joins the name — `with` is not a separator here.
+                (assert (equal? (list-ref calls 2)
+                                (list "did:ma:world#room" "dig"
+                                      (list "did:ma:world#passage-1"
+                                            "column with winding steps"))))
+                ;; A rename with no name is a usage error, never an empty exit name.
+                (assert (guard (e (#t (string-contains e "usage: dig")))
+                    (dig "did:ma:world#passage-1")
+                    #f))
                 "avatar-dig-grammar"
         "#
     );

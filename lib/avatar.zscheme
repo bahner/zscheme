@@ -433,7 +433,7 @@
       (if (map? result) (look) (display result))))
   nil)
 (define dig-usage
-  "usage: dig <direction> [to <name...>] [back <direction>] [with <code>]\n       dig <passage-did-url> <name>")
+  "usage: dig <direction> [to <name...>] [back <direction>] [with <code>]\n       dig <passage-did-url> <name...>")
 
 ; A successful build is silent here: the room's own :print carries the
 ; narration. A rename reply carries text worth showing, and an actor error must
@@ -457,15 +457,15 @@
 ;   dig down to "Top of a very large tree" back up
 ; `back` names the same passage in the destination room; without it both ends
 ; use the source direction. A passage DID-URL in the first slot is the rename
-; form — it rebinds this room's local name and never digs anything:
-;   dig did:ma:<runtime>#passage-… up
+; form — it rebinds this room's local name and never digs anything. The name is
+; cosmetic, so every remaining word joins it, separator words included:
+;   dig did:ma:<runtime>#passage-… column with winding steps
 (define (dig . args)
   (cond
     ((null? args) (error dig-usage))
     ((starts-with-did? (car args))
-     (let ((name (if (null? (cdr args)) #f (car (cdr args)))))
-       (cond ((not name) (error dig-usage))
-             ((not (null? (cdr (cdr args)))) (error dig-usage))
+     (let ((name (join-words (cdr args))))
+       (cond ((equal? name "") (error dig-usage))
              ((starts-with-did? name)
               (error "the exit name must not be a DID or DID-URL"))
              (else (show-dig-reply (room-call "dig" (car args) name))))))
@@ -1370,7 +1370,7 @@
         "unlock <target...> [with <secret>]  unlock as owner, or with the lock secret\n"
         "remove <child...>       owner repairs a stale room child\n"
         "dig <direction> [to <name...>] [back <direction>]  create a two-ended exit\n"
-        "dig <passage-did> <name>  rename this room's local exit\n"
+        "dig <passage-did> <name...>  rename this room's local exit\n"
         "fill <direction...>     remove an exit\n"
         "delve <direction...>    look through an exit at its destination\n"
         "forge <kind> named <name...>  create a new thing in your hand (drops current held item first)\n"
