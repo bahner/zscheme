@@ -440,6 +440,33 @@ fn production_speech_events_take_a_context_and_text() {
 }
 
 #[test]
+fn production_event_handler_failures_propagate_instead_of_printing() {
+    let source = ["stdlib", "runtime", "avatar", "events"]
+        .into_iter()
+        .map(|name| fs::read_to_string(format!("lib/{name}.zscheme")).unwrap())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let source = format!(
+        r#"
+                {source}
+
+                ; A handler failure is an error, not narrative output: the host
+                ; must receive it so it can render a red error line.
+                (dispatch-event
+                    (make-map ":boom" (lambda () (error "cable chewed")))
+                    ":boom"
+                    ())
+        "#
+    );
+
+    let error = eval(&source).err().expect("handler failure must propagate");
+    assert!(
+        error.to_string().contains("cable chewed"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
 fn production_direct_speech_renders_verbatim_without_ctx() {
     let source = ["stdlib", "runtime", "avatar", "events"]
         .into_iter()

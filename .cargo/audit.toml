@@ -1,0 +1,13 @@
+[advisories]
+# TEMPORARY SUPPRESSION — MUST BE REMOVED.
+#
+# RUSTSEC-2026-0543: chrono is unmaintained.
+#
+# chrono is not a direct dependency. It is pulled in only for Windows builds
+# via iroh -> netwatch -> wmi, and 0.4.45 is currently the newest release with
+# no patched version available. Remove this suppression once wmi (or netwatch)
+# drops chrono, or once a maintained replacement lands upstream, and then let
+# `cargo audit` report the advisory again.
+ignore = [
+    "RUSTSEC-2026-0543",
+]

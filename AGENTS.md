@@ -9,6 +9,14 @@
 - Keep `ma-core` `^0.15.0` or newer and `ma-zscheme` as published dependencies;
   do not commit local path dependencies.
 
+## Cargo audit suppressions
+
+- `.cargo/audit.toml` temporarily ignores `RUSTSEC-2026-0543` (`chrono` is
+  unmaintained). It is only a Windows-build transitive dependency
+  (`iroh` -> `netwatch` -> `wmi`) with no patched version available. This
+  suppression must be removed once upstream drops `chrono`; do not treat a
+  clean `cargo audit` as permanent while it is present.
+
 ## DID document publication
 
 - Canonicalise a loaded bundle's legacy `created_at` to RFC 3339 UTC
@@ -97,8 +105,10 @@ The host forwards **every** unsolicited actor term, not a curated subset, and no
 longer validates argument shapes. `on-event` is therefore the only filter:
 unknown verbs must be ignored silently, and a handler must not assume its
 arguments have the shape a well-behaved actor would send. Treat every event
-payload as untrusted remote input — check `(map? ctx)` before `map-ref`, and
-keep dispatch guarded so one malformed message cannot break the event loop.
+payload as untrusted remote input — check `(map? ctx)` before `map-ref`. A
+handler failure must propagate to the host, which runs every event in its own
+task and renders the failure as an error line; never `display` a caught error
+as ordinary narrative output.
 
 Room broadcasts are attributable: a child ctx names its room in `parent`. A
 client SHOULD drop, and must not cache, an event whose ctx names a room other

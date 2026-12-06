@@ -305,8 +305,10 @@
 (define (dispatch-event handlers event args)
   (let ((handler (map-ref handlers event #f)))
     (if handler
-      (guard (e (#t (display (string-append "event " event ": " e)) ()))
-        (apply handler args))
+      ;; A handler failure is an error, not narrative: let it reach the host,
+      ;; which renders it as an error line. The host gives every event its own
+      ;; task, so one failing message still cannot break the event loop.
+      (apply handler args)
       ())))
 
 ; Top-level unsolicited verbs addressed straight to the avatar: transport
