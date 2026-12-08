@@ -1,6 +1,6 @@
 ;; zscheme operator v0.1
 ;;
-;; Operator UI bridge bindings.
+;; Operator UI bridge bindings and room-presentation sync.
 ;;
 ;; Include from an ordinary .z.scheme as .z.operator. Operator exposes only
 ;; the .my.ui!* host ABI; these helpers keep call sites readable and
@@ -34,3 +34,60 @@
 
 (define (ui-clear)
   (#.my.ui!clear))
+
+;; ── Room presentation sync ──────────────────────────────────────────────────
+;;
+;; The shared avatar/event layers own the authoritative room snapshot in
+;; `last-room`. These wrappers mirror that one snapshot into operator's
+;; presentation signals; they never maintain a second child collection.
+
+(define (operator-sync-room! room)
+  (guard (e (#t room))
+    (when (and (map? room) (snapshot-from-here? room))
+      (ui-place (map-ref room "name" "")
+                (map-ref room "description" ""))
+      (ui-presence-clear)
+      (for-each
+        (lambda (entry)
+          (let ((actor (entry-actor entry)))
+            (when (and (string? actor) (not (equal? actor "")))
+              (ui-presence actor
+                           (map-ref entry "name" "")
+                           (map-ref entry "nick" "")))))
+        (occupant-pool room))))
+  room)
+
+(define (operator-sync-last-room!)
+  (when (map? last-room)
+    (operator-sync-room! last-room)))
+
+(define (operator-refresh-room!)
+  (guard (e (#t #f))
+    (remember-room! (room-call "look"))))
+
+; A look reply or a parent-ctx snapshot updates last-room through this wrapper.
+(define operator-original-remember-room! remember-room!)
+(define (remember-room! snapshot)
+  (operator-sync-room! (operator-original-remember-room! snapshot)))
+
+; A zscheme-initiated entry commits .my.ctx.room here; refresh the room ctx.
+(define operator-original-apply-entry-ctx! apply-entry-ctx!)
+(define (apply-entry-ctx! ctx)
+  (let ((result (operator-original-apply-entry-ctx! ctx)))
+    (operator-refresh-room!)
+    result))
+
+; Membership events update last-room directly; sync after the shared handler.
+; The local :operator-room event is emitted by operator after a successful
+; .enter, so operator does not need to know which avatar verb fetches a room.
+(define operator-original-on-event on-event)
+(define (on-event event args)
+  (cond
+    ((equal? event ":operator-room")
+     (when (and (pair? args)
+                (equal? (car args)
+                        (guard (e (#t #f)) (room))))
+       (operator-refresh-room!)))
+    (else
+     (operator-original-on-event event args)
+     (operator-sync-last-room!))))
