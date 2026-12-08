@@ -3,7 +3,7 @@ MD_FILES  := $(wildcard *.md)
 PREFIX    ?= /usr/local
 BINDIR    ?= $(PREFIX)/bin
 
-.PHONY: all build check test release install lint fmt fmt-check publish zscheme-cid cids clean
+.PHONY: all build check test release install lint fmt fmt-check publish zscheme-cid z-cids cids clean
 
 all: build
 
@@ -45,6 +45,9 @@ publish:
 
 zscheme-cid:
 	$(MAKE) -C lib zscheme-cid
+
+z-cids:
+	@$(MAKE) --no-print-directory -C lib z-cids
 
 cids:
 	$(MAKE) -C lib cids
