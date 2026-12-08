@@ -1,0 +1,36 @@
+;; zscheme operator v0.1
+;;
+;; Operator UI bridge bindings.
+;;
+;; Include from an ordinary .z.scheme as .z.operator. Operator exposes only
+;; the .my.ui!* host ABI; these helpers keep call sites readable and
+;; shell-quote arbitrary text so spaces, empty fields, quotes, backslashes,
+;; and at-signs survive the command boundary.
+;;
+;; This file knows about operator's presentation host ABI. It does not know
+;; what a room, avatar, or child ctx means; world interpretation stays in the
+;; active zscheme sources that supply the data.
+
+(define (operator-ui-string value)
+  (if (string? value) value ""))
+
+(define (ui-place name description)
+  (#.my.ui!place
+    (shell-quote (operator-ui-string name))
+    (shell-quote (operator-ui-string description))))
+
+(define (ui-presence actor name nick)
+  (#.my.ui!presence
+    (shell-quote (operator-ui-string actor))
+    (shell-quote (operator-ui-string name))
+    (shell-quote (operator-ui-string nick))))
+
+(define (ui-presence-clear)
+  (#.my.ui!presence-clear))
+
+(define (ui-presence-remove actor)
+  (#.my.ui!remove
+    (shell-quote (operator-ui-string actor))))
+
+(define (ui-clear)
+  (#.my.ui!clear))
